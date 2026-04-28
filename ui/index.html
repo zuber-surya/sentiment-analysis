@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Risk Analysis System</title>
+  <style>
+    /* ── Reset & Base ─────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0f1117;
+      color: #e2e8f0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 2rem 1rem;
+    }
+
+    /* ── Layout ───────────────────────────────────────────────────── */
+    .container {
+      width: 100%;
+      max-width: 860px;
+      display: flex;
+      flex-direction: column;
+      gap: 1.5rem;
+    }
+
+    header {
+      text-align: center;
+      padding-bottom: 0.5rem;
+      border-bottom: 1px solid #2d3748;
+    }
+
+    header h1 {
+      font-size: 1.75rem;
+      font-weight: 700;
+      color: #90cdf4;
+      letter-spacing: -0.5px;
+    }
+
+    header p {
+      margin-top: 0.4rem;
+      font-size: 0.9rem;
+      color: #718096;
+    }
+
+    /* ── Card ─────────────────────────────────────────────────────── */
+    .card {
+      background: #1a202c;
+      border: 1px solid #2d3748;
+      border-radius: 12px;
+      padding: 1.5rem;
+    }
+
+    .card h2 {
+      font-size: 1rem;
+      font-weight: 600;
+      color: #a0aec0;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 1.2rem;
+    }
+
+    /* ── Form ─────────────────────────────────────────────────────── */
+    .type-tabs {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-bottom: 1.4rem;
+    }
+
+    .tab-btn {
+      padding: 0.45rem 1rem;
+      border-radius: 6px;
+      border: 1px solid #4a5568;
+      background: transparent;
+      color: #a0aec0;
+      font-size: 0.875rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .tab-btn:hover { border-color: #90cdf4; color: #90cdf4; }
+
+    .tab-btn.active {
+      background: #2b6cb0;
+      border-color: #2b6cb0;
+      color: #fff;
+      font-weight: 600;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+    }
+
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+
+    .form-group.full { grid-column: 1 / -1; }
+
+    label {
+      font-size: 0.8rem;
+      color: #718096;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    input, textarea, select {
+      background: #2d3748;
+      border: 1px solid #4a5568;
+      border-radius: 6px;
+      color: #e2e8f0;
+      font-size: 0.9rem;
+      padding: 0.55rem 0.75rem;
+      width: 100%;
+      transition: border-color 0.15s;
+      font-family: inherit;
+    }
+
+    input:focus, textarea:focus, select:focus {
+      outline: none;
+      border-color: #63b3ed;
+    }
+
+    textarea { resize: vertical; min-height: 90px; }
+
+    .submit-btn {
+      margin-top: 1.2rem;
+      width: 100%;
+      padding: 0.75rem;
+      background: #2b6cb0;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    .submit-btn:hover { background: #2c5282; }
+    .submit-btn:disabled { background: #4a5568; cursor: not-allowed; }
+
+    /* ── Loader ───────────────────────────────────────────────────── */
+    .loader {
+      display: none;
+      align-items: center;
+      gap: 0.75rem;
+      color: #718096;
+      font-size: 0.9rem;
+      padding: 0.5rem 0;
+    }
+
+    .loader.visible { display: flex; }
+
+    .spinner {
+      width: 20px; height: 20px;
+      border: 3px solid #4a5568;
+      border-top-color: #63b3ed;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Results ──────────────────────────────────────────────────── */
+    #results { display: none; }
+
+    .risk-header {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      margin-bottom: 1.4rem;
+      flex-wrap: wrap;
+    }
+
+    .risk-badge {
+      padding: 0.4rem 1.1rem;
+      border-radius: 999px;
+      font-size: 0.95rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    .badge-low      { background: #276749; color: #9ae6b4; }
+    .badge-moderate { background: #744210; color: #fbd38d; }
+    .badge-high     { background: #7b341e; color: #fbd38d; }
+    .badge-crisis   { background: #742a2a; color: #feb2b2; }
+
+    .score-wrap { flex: 1; min-width: 160px; }
+
+    .score-label {
+      font-size: 0.75rem;
+      color: #718096;
+      margin-bottom: 0.3rem;
+    }
+
+    .score-bar-bg {
+      background: #2d3748;
+      border-radius: 999px;
+      height: 10px;
+      overflow: hidden;
+    }
+
+    .score-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.5s ease;
+    }
+
+    .fill-low      { background: #48bb78; }
+    .fill-moderate { background: #ed8936; }
+    .fill-high     { background: #f6ad55; }
+    .fill-crisis   { background: #fc8181; }
+
+    .score-value {
+      font-size: 0.8rem;
+      color: #a0aec0;
+      margin-top: 0.25rem;
+      text-align: right;
+    }
+
+    /* ── Sections ─────────────────────────────────────────────────── */
+    .section { margin-bottom: 1.2rem; }
+
+    .section-title {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: #718096;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 0.6rem;
+    }
+
+    /* Signals */
+    .signals-list { display: flex; flex-direction: column; gap: 0.5rem; }
+
+    .signal-item {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      background: #2d3748;
+      border-radius: 8px;
+      padding: 0.6rem 0.9rem;
+    }
+
+    .signal-code {
+      font-size: 0.75rem;
+      font-family: monospace;
+      color: #63b3ed;
+      background: #1a202c;
+      padding: 0.2rem 0.5rem;
+      border-radius: 4px;
+    }
+
+    .signal-label { flex: 1; font-size: 0.9rem; }
+
+    .signal-conf {
+      font-size: 0.8rem;
+      color: #a0aec0;
+    }
+
+    /* Tags */
+    .tag-list { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+    .tag {
+      background: #2d3748;
+      border: 1px solid #4a5568;
+      border-radius: 999px;
+      padding: 0.25rem 0.75rem;
+      font-size: 0.8rem;
+      color: #a0aec0;
+    }
+
+    /* Explanation */
+    .explanation-list { display: flex; flex-direction: column; gap: 0.4rem; }
+
+    .explanation-item {
+      font-size: 0.875rem;
+      color: #e2e8f0;
+      padding: 0.4rem 0.75rem;
+      border-left: 3px solid #63b3ed;
+      background: #2d3748;
+      border-radius: 0 6px 6px 0;
+    }
+
+    /* Action banner */
+    .action-banner {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.9rem 1.1rem;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.95rem;
+    }
+
+    .action-monitor          { background: #1c4532; color: #9ae6b4; border: 1px solid #276749; }
+    .action-schedule_followup { background: #744210; color: #fbd38d; border: 1px solid #975a16; }
+    .action-urgent_review    { background: #7b341e; color: #fbd38d; border: 1px solid #9c4221; }
+    .action-immediate_crisis_protocol { background: #742a2a; color: #feb2b2; border: 1px solid #9b2c2c; }
+
+    .action-icon { font-size: 1.3rem; }
+
+    /* Metadata */
+    .meta-row {
+      display: flex;
+      gap: 1.5rem;
+      flex-wrap: wrap;
+    }
+
+    .meta-item { font-size: 0.8rem; color: #718096; }
+    .meta-item span { color: #a0aec0; }
+
+    /* Raw JSON toggle */
+    .json-toggle {
+      background: none;
+      border: 1px solid #4a5568;
+      color: #718096;
+      border-radius: 6px;
+      padding: 0.35rem 0.75rem;
+      font-size: 0.8rem;
+      cursor: pointer;
+      margin-top: 1rem;
+      transition: all 0.15s;
+    }
+
+    .json-toggle:hover { border-color: #63b3ed; color: #63b3ed; }
+
+    .json-block {
+      display: none;
+      margin-top: 0.75rem;
+      background: #171923;
+      border: 1px solid #2d3748;
+      border-radius: 8px;
+      padding: 1rem;
+      font-family: "Fira Code", "Cascadia Code", monospace;
+      font-size: 0.8rem;
+      color: #a0aec0;
+      white-space: pre;
+      overflow-x: auto;
+    }
+
+    .json-block.visible { display: block; }
+
+    /* Error */
+    .error-box {
+      display: none;
+      background: #742a2a;
+      border: 1px solid #9b2c2c;
+      border-radius: 8px;
+      padding: 1rem;
+      color: #feb2b2;
+      font-size: 0.9rem;
+    }
+
+    .error-box.visible { display: block; }
+
+    /* ── Responsive ───────────────────────────────────────────────── */
+    @media (max-width: 560px) {
+      .form-grid { grid-template-columns: 1fr; }
+      .form-group.full { grid-column: 1; }
+    }
+  </style>
+</head>
+<body>
+
+<div class="container">
+
+  <!-- Header -->
+  <header>
+    <h1>🧠 Risk Analysis System</h1>
+    <p>Multi-agent clinical risk analysis · Strands Agents Pipeline</p>
+  </header>
+
+  <!-- Input Card -->
+  <div class="card">
+    <h2>New Event</h2>
+
+    <!-- Input type tabs -->
+    <div class="type-tabs">
+      <button class="tab-btn active" data-type="peer-post">Peer Post</button>
+      <button class="tab-btn" data-type="journal">Journal</button>
+      <button class="tab-btn" data-type="chat">Chat</button>
+      <button class="tab-btn" data-type="assessment">Assessment</button>
+    </div>
+
+    <!-- Dynamic form -->
+    <form id="eventForm">
+      <div class="form-grid" id="formFields"></div>
+      <button type="submit" class="submit-btn" id="submitBtn">Analyze Risk</button>
+    </form>
+
+    <!-- Loader -->
+    <div class="loader" id="loader">
+      <div class="spinner"></div>
+      <span>Running agent pipeline…</span>
+    </div>
+
+    <!-- Error -->
+    <div class="error-box" id="errorBox"></div>
+  </div>
+
+  <!-- Results Card -->
+  <div class="card" id="results">
+    <h2>Risk Analysis Result</h2>
+
+    <!-- Risk tier + score bar -->
+    <div class="risk-header">
+      <div class="risk-badge" id="riskBadge"></div>
+      <div class="score-wrap">
+        <div class="score-label">Risk Score</div>
+        <div class="score-bar-bg">
+          <div class="score-bar-fill" id="scoreBar" style="width:0%"></div>
+        </div>
+        <div class="score-value" id="scoreValue"></div>
+      </div>
+    </div>
+
+    <!-- Active signals -->
+    <div class="section">
+      <div class="section-title">Active Signals</div>
+      <div class="signals-list" id="signalsList"></div>
+    </div>
+
+    <!-- Cultural context -->
+    <div class="section">
+      <div class="section-title">Cultural Context</div>
+      <div class="tag-list" id="contextTags"></div>
+    </div>
+
+    <!-- Explanation -->
+    <div class="section">
+      <div class="section-title">Explanation</div>
+      <div class="explanation-list" id="explanationList"></div>
+    </div>
+
+    <!-- Recommended action -->
+    <div class="section">
+      <div class="section-title">Recommended Action</div>
+      <div class="action-banner" id="actionBanner">
+        <span class="action-icon" id="actionIcon"></span>
+        <span id="actionText"></span>
+      </div>
+    </div>
+
+    <!-- Metadata -->
+    <div class="section">
+      <div class="section-title">Metadata</div>
+      <div class="meta-row">
+        <div class="meta-item">Event ID: <span id="metaEventId"></span></div>
+        <div class="meta-item">Member: <span id="metaMember"></span></div>
+        <div class="meta-item">Source: <span id="metaSource"></span></div>
+        <div class="meta-item">Timestamp: <span id="metaTimestamp"></span></div>
+      </div>
+    </div>
+
+    <!-- Raw JSON -->
+    <button class="json-toggle" id="jsonToggle">Show Raw JSON</button>
+    <pre class="json-block" id="jsonBlock"></pre>
+  </div>
+
+</div>
+
+<script>
+  // ── Field definitions per input type ──────────────────────────────────────
+
+  const FIELD_DEFS = {
+    "peer-post": [
+      { id: "event_id",      label: "Event ID",           type: "text",     placeholder: "evt_pg_001",           required: true,  value: "evt_pg_001" },
+      { id: "org_id",        label: "Org ID",             type: "text",     placeholder: "org_demo",             required: true,  value: "org_demo" },
+      { id: "member_token",  label: "Member Token",       type: "text",     placeholder: "mbr_abc123",           required: true,  value: "mbr_abc123" },
+      { id: "group_id",      label: "Group ID",           type: "text",     placeholder: "grp_support_01",       required: false, value: "grp_support_01" },
+      { id: "timestamp",     label: "Timestamp",          type: "text",     placeholder: "2026-04-28T10:15:00Z", required: true,  value: "2026-04-28T10:15:00Z" },
+      { id: "consent_active",label: "Consent Active",     type: "select",   options: ["true","false"],           required: true,  value: "true" },
+      { id: "text",          label: "Post Text",          type: "textarea", placeholder: "What did the member write?", required: true, full: true,
+        value: "idk why I even try anymore... feels like there's no point and nobody would even notice if I was gone." },
+    ],
+    "journal": [
+      { id: "event_id",      label: "Event ID",           type: "text",     placeholder: "evt_jr_001",           required: true,  value: "evt_jr_001" },
+      { id: "org_id",        label: "Org ID",             type: "text",     placeholder: "org_demo",             required: true,  value: "org_demo" },
+      { id: "member_token",  label: "Member Token",       type: "text",     placeholder: "mbr_abc123",           required: true,  value: "mbr_def456" },
+      { id: "mood_score",    label: "Mood Score (1–10)",  type: "number",   placeholder: "2",                    required: false, value: "2" },
+      { id: "timestamp",     label: "Timestamp",          type: "text",     placeholder: "2026-04-28T08:30:00Z", required: true,  value: "2026-04-28T08:30:00Z" },
+      { id: "consent_active",label: "Consent Active",     type: "select",   options: ["true","false"],           required: true,  value: "true" },
+      { id: "text",          label: "Journal Entry",      type: "textarea", placeholder: "Journal content…",     required: true,  full: true,
+        value: "I felt tired all day and couldn't get out of bed. Nobody ever checks on me. I feel completely alone and like I'm invisible to everyone around me." },
+    ],
+    "chat": [
+      { id: "event_id",      label: "Event ID",           type: "text",     placeholder: "evt_ch_001",           required: true,  value: "evt_ch_001" },
+      { id: "session_id",    label: "Session ID",         type: "text",     placeholder: "sess_789",             required: false, value: "sess_789" },
+      { id: "org_id",        label: "Org ID",             type: "text",     placeholder: "org_demo",             required: true,  value: "org_demo" },
+      { id: "member_token",  label: "Member Token",       type: "text",     placeholder: "mbr_abc123",           required: true,  value: "mbr_ghi789" },
+      { id: "role",          label: "Role",               type: "text",     placeholder: "member",               required: false, value: "member" },
+      { id: "timestamp",     label: "Timestamp",          type: "text",     placeholder: "2026-04-28T11:45:00Z", required: true,  value: "2026-04-28T11:45:00Z" },
+      { id: "consent_active",label: "Consent Active",     type: "select",   options: ["true","false"],           required: true,  value: "true" },
+      { id: "text",          label: "Chat Message",       type: "textarea", placeholder: "What did the member say?", required: true, full: true,
+        value: "I've been feeling really low lately. There's no point anymore and I feel so alone. I don't think things will ever get better." },
+    ],
+    "assessment": [
+      { id: "event_id",      label: "Event ID",           type: "text",     placeholder: "evt_as_001",           required: true,  value: "evt_as_001" },
+      { id: "org_id",        label: "Org ID",             type: "text",     placeholder: "org_demo",             required: true,  value: "org_demo" },
+      { id: "member_token",  label: "Member Token",       type: "text",     placeholder: "mbr_abc123",           required: true,  value: "mbr_jkl012" },
+      { id: "instrument",    label: "Instrument",         type: "text",     placeholder: "PHQ8",                 required: false, value: "PHQ8" },
+      { id: "item_number",   label: "Item Number",        type: "number",   placeholder: "3",                    required: false, value: "3" },
+      { id: "timestamp",     label: "Timestamp",          type: "text",     placeholder: "2026-04-28T09:00:00Z", required: true,  value: "2026-04-28T09:00:00Z" },
+      { id: "consent_active",label: "Consent Active",     type: "select",   options: ["true","false"],           required: true,  value: "true" },
+      { id: "response_text", label: "Response Text",      type: "textarea", placeholder: "Assessment response…", required: true,  full: true,
+        value: "Nearly every day I feel no energy and I just want to end it all. I can't see a reason to keep going." },
+    ],
+  };
+
+  // ── State ─────────────────────────────────────────────────────────────────
+
+  let currentType = "peer-post";
+
+  // ── Render form ───────────────────────────────────────────────────────────
+
+  function renderForm(type) {
+    const container = document.getElementById("formFields");
+    container.innerHTML = "";
+
+    FIELD_DEFS[type].forEach(field => {
+      const group = document.createElement("div");
+      group.className = "form-group" + (field.full ? " full" : "");
+
+      const lbl = document.createElement("label");
+      lbl.setAttribute("for", field.id);
+      lbl.textContent = field.label + (field.required ? " *" : "");
+      group.appendChild(lbl);
+
+      let input;
+      if (field.type === "textarea") {
+        input = document.createElement("textarea");
+        input.placeholder = field.placeholder || "";
+        if (field.value) input.value = field.value;
+      } else if (field.type === "select") {
+        input = document.createElement("select");
+        field.options.forEach(opt => {
+          const o = document.createElement("option");
+          o.value = opt; o.textContent = opt;
+          if (field.value && opt === field.value) o.selected = true;
+          input.appendChild(o);
+        });
+      } else {
+        input = document.createElement("input");
+        input.type = field.type;
+        input.placeholder = field.placeholder || "";
+        if (field.value !== undefined) input.value = field.value;
+      }
+
+      input.id = field.id;
+      input.name = field.id;
+      if (field.required) input.required = true;
+      group.appendChild(input);
+      container.appendChild(group);
+    });
+  }
+
+  // ── Tab switching ─────────────────────────────────────────────────────────
+
+  document.querySelectorAll(".tab-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      currentType = btn.dataset.type;
+      renderForm(currentType);
+      hideResults();
+      hideError();
+    });
+  });
+
+  // ── Build payload from form ───────────────────────────────────────────────
+
+  function buildPayload(type) {
+    const payload = {};
+    FIELD_DEFS[type].forEach(field => {
+      const el = document.getElementById(field.id);
+      if (!el) return;
+      let val = el.value.trim();
+      if (val === "") return;
+
+      if (field.id === "consent_active") {
+        payload[field.id] = val === "true";
+      } else if (field.type === "number") {
+        payload[field.id] = Number(val);
+      } else {
+        payload[field.id] = val;
+      }
+    });
+    return payload;
+  }
+
+  // ── Render results ────────────────────────────────────────────────────────
+
+  const TIER_ICONS = {
+    low: "🟢", moderate: "🟡", high: "🟠", crisis: "🔴"
+  };
+
+  const ACTION_ICONS = {
+    monitor: "👁️",
+    schedule_followup: "📅",
+    urgent_review: "⚠️",
+    immediate_crisis_protocol: "🚨",
+  };
+
+  function renderResults(data) {
+    const tier = data.risk_tier;
+    const score = data.risk_score;
+
+    // Badge
+    const badge = document.getElementById("riskBadge");
+    badge.textContent = `${TIER_ICONS[tier] || ""} ${tier.toUpperCase()}`;
+    badge.className = `risk-badge badge-${tier}`;
+
+    // Score bar
+    const pct = Math.round(score * 100);
+    document.getElementById("scoreBar").style.width = pct + "%";
+    document.getElementById("scoreBar").className = `score-bar-fill fill-${tier}`;
+    document.getElementById("scoreValue").textContent = score.toFixed(2);
+
+    // Signals
+    const sigList = document.getElementById("signalsList");
+    sigList.innerHTML = "";
+    if (data.active_signals.length === 0) {
+      sigList.innerHTML = '<div style="color:#718096;font-size:0.875rem;">No signals detected.</div>';
+    } else {
+      data.active_signals.forEach(sig => {
+        const item = document.createElement("div");
+        item.className = "signal-item";
+        item.innerHTML = `
+          <span class="signal-code">${sig.code}</span>
+          <span class="signal-label">${sig.label}</span>
+          <span class="signal-conf">conf: ${sig.confidence.toFixed(2)}</span>
+        `;
+        sigList.appendChild(item);
+      });
+    }
+
+    // Cultural context
+    const ctxTags = document.getElementById("contextTags");
+    ctxTags.innerHTML = "";
+    data.cultural_context.forEach(tag => {
+      const t = document.createElement("span");
+      t.className = "tag";
+      t.textContent = tag;
+      ctxTags.appendChild(t);
+    });
+
+    // Explanation
+    const expList = document.getElementById("explanationList");
+    expList.innerHTML = "";
+    data.explanation.forEach(phrase => {
+      const item = document.createElement("div");
+      item.className = "explanation-item";
+      item.textContent = phrase;
+      expList.appendChild(item);
+    });
+
+    // Action banner
+    const action = data.recommended_action;
+    const banner = document.getElementById("actionBanner");
+    banner.className = `action-banner action-${action}`;
+    document.getElementById("actionIcon").textContent = ACTION_ICONS[action] || "📋";
+    document.getElementById("actionText").textContent = action.replace(/_/g, " ").toUpperCase();
+
+    // Metadata
+    document.getElementById("metaEventId").textContent = data.event_id;
+    document.getElementById("metaMember").textContent = data.member_token;
+    document.getElementById("metaSource").textContent = data.metadata.source_type;
+    document.getElementById("metaTimestamp").textContent = data.metadata.timestamp;
+
+    // Raw JSON
+    document.getElementById("jsonBlock").textContent = JSON.stringify(data, null, 2);
+
+    // Show results
+    document.getElementById("results").style.display = "block";
+    document.getElementById("results").scrollIntoView({ behavior: "smooth" });
+  }
+
+  // ── JSON toggle ───────────────────────────────────────────────────────────
+
+  document.getElementById("jsonToggle").addEventListener("click", () => {
+    const block = document.getElementById("jsonBlock");
+    const btn = document.getElementById("jsonToggle");
+    block.classList.toggle("visible");
+    btn.textContent = block.classList.contains("visible") ? "Hide Raw JSON" : "Show Raw JSON";
+  });
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+
+  function hideResults() {
+    document.getElementById("results").style.display = "none";
+    document.getElementById("jsonBlock").classList.remove("visible");
+    document.getElementById("jsonToggle").textContent = "Show Raw JSON";
+  }
+
+  function showError(msg) {
+    const box = document.getElementById("errorBox");
+    box.textContent = "Error: " + msg;
+    box.classList.add("visible");
+  }
+
+  function hideError() {
+    const box = document.getElementById("errorBox");
+    box.textContent = "";
+    box.classList.remove("visible");
+  }
+
+  function setLoading(on) {
+    document.getElementById("loader").classList.toggle("visible", on);
+    document.getElementById("submitBtn").disabled = on;
+  }
+
+  // ── Form submit ───────────────────────────────────────────────────────────
+
+  document.getElementById("eventForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    hideError();
+    hideResults();
+    setLoading(true);
+
+    const payload = buildPayload(currentType);
+
+    try {
+      const res = await fetch("/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        showError(data.detail || `HTTP ${res.status}`);
+      } else {
+        renderResults(data);
+      }
+    } catch (err) {
+      showError("Could not reach the API. Is the server running?");
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  // ── Init ──────────────────────────────────────────────────────────────────
+
+  renderForm(currentType);
+</script>
+</body>
+</html>
