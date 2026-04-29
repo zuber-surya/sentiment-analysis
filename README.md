@@ -1,6 +1,6 @@
 # 🧠 Multi-Agent Risk Analysis System
 
-A Python-based multi-agent pipeline for clinical mental health risk analysis. Accepts 4 types of member input events, processes them through a chain of specialized agents, and returns a structured JSON risk assessment — no LLM or ML required.
+A Python-based multi-agent pipeline for clinical mental health risk analysis. Accepts 4 types of member input events, processes them through a chain of specialized agents powered by **Amazon Bedrock (Claude 3 via Strands Agents)**, and returns a structured JSON risk assessment.
 
 ---
 
@@ -21,12 +21,14 @@ A Python-based multi-agent pipeline for clinical mental health risk analysis. Ac
   - [Risk Tier & Score Calculation](#risk-tier--score-calculation)
   - [Key Phrase Extraction](#key-phrase-extraction)
   - [Cultural Context Detection](#cultural-context-detection)
+- [Amazon Bedrock & Strands Agents Integration](#amazon-bedrock--strands-agents-integration)
 - [Data Models & Schemas](#data-models--schemas)
 - [API Reference](#api-reference)
 - [UI](#ui)
 - [Output Format](#output-format)
 - [Test Cases & Expected Results](#test-cases--expected-results)
-- [Setup & Running](#setup--running)
+- [Quick Reference — Run Commands](#quick-reference--run-commands)
+- [Project Execution](#project-execution)
 
 ---
 
@@ -35,7 +37,9 @@ A Python-based multi-agent pipeline for clinical mental health risk analysis. Ac
 This system analyzes free-text mental health events for clinical risk signals such as hopelessness, isolation, and self-harm ideation. It is designed for integration into peer support platforms, digital health tools, or clinical triage workflows.
 
 **Key design principles:**
-- No external ML or LLM dependencies — fully rule-based, deterministic, offline
+- Strands Agents + Amazon Bedrock (Claude 3) power the NLP reasoning loop
+- Rule-based tools (`@tool` decorated) are called by the LLM during its reasoning
+- Automatic fallback to pure regex heuristics if Bedrock is unavailable
 - Modular agent design — each agent has a single responsibility
 - Consent-first — processing is blocked if `consent_active` is `false`
 - Structured output — every response follows a strict JSON schema
@@ -45,6 +49,12 @@ This system analyzes free-text mental health events for clinical risk signals su
 ## Architecture
 
 ```
+.env (AWS credentials)
+      │
+      ▼
+  config.py
+      │
+      ▼
 Raw Event (dict)
       │
       ▼
@@ -58,13 +68,21 @@ Raw Event (dict)
 └─────────┬───────────┘
           │  NormalizedEvent
           ▼
-┌─────────────────────┐
-│     NLPAgent         │  ← Detect signals, compute tier + score
-└─────────┬───────────┘
-          │  NLPResult
+┌──────────────────────────────────────────┐
+│              NLPAgent                     │
+│                                           │
+│  Strands Agent (BedrockModel)             │
+│  ├── detect_signals(@tool)                │
+│  ├── calculate_risk_tier_and_score(@tool) │
+│  ├── detect_cultural_context(@tool)       │
+│  └── extract_key_phrases(@tool)           │
+│                                           │
+│  → synthesizes structured JSON response   │
+└─────────┬────────────────────────────────┘
+          │  NLPResult + llm_phrases
           ▼
 ┌─────────────────────┐
-│ ExplainabilityAgent  │  ← Extract triggering phrases from text
+│ ExplainabilityAgent  │  ← Formats explanation strings from LLM phrases
 └─────────┬───────────┘
           │  List[str]
           ▼
@@ -84,12 +102,12 @@ Raw Event (dict)
 /agents
   super_agent.py           # Pipeline orchestrator
   preprocessing_agent.py   # Input validation & normalization
-  nlp_agent.py             # Signal detection & risk scoring
-  explainability_agent.py  # Key phrase extraction
+  nlp_agent.py             # Strands Agent + Bedrock NLP reasoning
+  explainability_agent.py  # Key phrase formatting
   action_agent.py          # Risk tier → action mapping
 
 /tools
-  analysis_tools.py        # All rule-based heuristic functions
+  analysis_tools.py        # @tool decorated heuristic functions
 
 /models
   schemas.py               # Pydantic input/output/internal models
@@ -98,6 +116,9 @@ Raw Event (dict)
   index.html               # Plain HTML frontend
 
 app.py                     # FastAPI server + CLI test runner
+config.py                  # Loads .env, exposes AWS + Bedrock config
+.env                       # AWS credentials (not committed)
+.env.example               # Template for .env
 requirements.txt
 README.md
 ```
@@ -185,7 +206,7 @@ The entry point. Instantiates all sub-agents and runs them in sequence. Assemble
 ```
 SuperAgent.run(raw_dict)
   → PreprocessingAgent.run()   → NormalizedEvent
-  → NLPAgent.run()             → NLPResult
+  → NLPAgent.run()             → NLPResult (+ llm_phrases)
   → ExplainabilityAgent.run()  → List[str]
   → ActionAgent.run()          → str
   → RiskAnalysisOutput (serialized to dict)
@@ -212,7 +233,7 @@ Raises:
 NormalizedEvent(
     event_id    = "evt_pg_001",
     member_token= "mbr_abc123",
-    source_type = "peer-post",   # peer-post | journal | chat | assessment
+    source_type = "peer-post",
     text        = "idk why I even try anymore...",
     timestamp   = "2026-04-28T10:15:00Z"
 )
@@ -225,9 +246,21 @@ NormalizedEvent(
 **File:** `agents/nlp_agent.py`
 
 **Responsibilities:**
-1. Calls `detect_signals()` to scan text for risk keywords
-2. Calls `calculate_risk_tier_and_score()` to apply heuristic rules
-3. Calls `detect_cultural_context()` to tag language style
+1. Creates a `strands.Agent` backed by `BedrockModel` (Claude 3) using credentials from `config.py`
+2. Registers all 4 `@tool` functions from `analysis_tools.py`
+3. Sends the member text to the agent with a clinical system prompt
+4. The LLM reasons over the text, calls tools in sequence, and returns structured JSON
+5. Falls back to direct `_tool_func()` calls if Bedrock is unreachable
+
+**Strands Agent reasoning loop:**
+```
+LLM receives: text + tool definitions
+  → calls detect_signals(text)
+  → calls calculate_risk_tier_and_score(signals)
+  → calls detect_cultural_context(text)
+  → calls extract_key_phrases(text, signals)
+  → synthesizes → structured JSON response
+```
 
 **Output:** `NLPResult`
 ```python
@@ -246,9 +279,9 @@ NLPResult(
 **File:** `agents/explainability_agent.py`
 
 **Responsibilities:**
-1. Calls `extract_key_phrases()` to find the exact substrings that triggered each signal
-2. Prefixes each phrase with its signal label for human readability
-3. Returns a fallback message if no signals were detected
+1. Uses `llm_phrases` extracted by the Strands Agent (primary path)
+2. Falls back to `extract_key_phrases._tool_func()` regex extraction if LLM phrases are absent
+3. Prefixes each phrase with its signal label for human readability
 
 **Output:** `List[str]`
 ```python
@@ -261,10 +294,7 @@ NLPResult(
 
 **File:** `agents/action_agent.py`
 
-**Responsibilities:**
-- Maps the `risk_tier` string to a `recommended_action` string using a static lookup table
-
-**Mapping table:**
+Maps the `risk_tier` string to a `recommended_action` string using a static lookup table.
 
 | Risk Tier | Recommended Action |
 |---|---|
@@ -279,13 +309,13 @@ NLPResult(
 
 **File:** `tools/analysis_tools.py`
 
-All detection logic lives here as pure functions. No side effects, no external calls.
+All detection logic lives here as `@tool` decorated functions. The Strands Agent calls these during its reasoning loop. They can also be called directly via `._tool_func()` in the fallback path.
 
 ### Signal Detection
 
-`detect_signals(text: str) → List[ActiveSignal]`
+`detect_signals(text: str) → List[dict]`
 
-Scans lowercased text against three signal dictionaries using Python `re.search()`. One `ActiveSignal` is emitted per matched signal type (at most one match per type, even if multiple patterns hit).
+Scans lowercased text against three signal dictionaries using Python `re.search()`. One signal dict is emitted per matched signal type.
 
 **Signal definitions:**
 
@@ -299,9 +329,7 @@ Scans lowercased text against three signal dictionaries using Python `re.search(
 
 ### Risk Tier & Score Calculation
 
-`calculate_risk_tier_and_score(signals) → Tuple[str, float]`
-
-Applies deterministic rules in priority order:
+`calculate_risk_tier_and_score(signals) → dict`
 
 ```
 if SH-01 (self-harm) in signals  →  crisis,   score = 0.95
@@ -310,7 +338,7 @@ elif len(signals) == 1           →  moderate, score = 0.50
 else                             →  low,      score = 0.10
 ```
 
-Self-harm always overrides signal count — a single self-harm signal produces `crisis` regardless of other signals present.
+Self-harm always overrides signal count.
 
 ---
 
@@ -318,7 +346,7 @@ Self-harm always overrides signal count — a single self-harm signal produces `
 
 `extract_key_phrases(text, signals) → List[str]`
 
-For each triggered signal, re-runs the pattern match on the lowercased text and returns the original-case substring from the source text using `match.span()`. This preserves the member's exact wording in the explanation output.
+Re-runs pattern matching and returns the original-case substring from the source text using `match.span()`.
 
 ---
 
@@ -326,21 +354,57 @@ For each triggered signal, re-runs the pattern match on the lowercased text and 
 
 `detect_cultural_context(text) → List[str]`
 
-Returns one or more tags describing the linguistic register of the text:
-
 | Tag | Detection Logic |
 |---|---|
-| `slang` | Matches informal/internet slang patterns: `idk`, `ngl`, `fr`, `lowkey`, `gonna`, `unalive`, etc. |
+| `slang` | Matches: `idk`, `ngl`, `fr`, `lowkey`, `gonna`, `unalive`, etc. |
 | `informal` | Average sentence length < 8 words, OR entire text is lowercase |
 | `standard` | Neither slang nor informal markers detected |
 
 ---
 
+## Amazon Bedrock & Strands Agents Integration
+
+### How it works
+
+The `NLPAgent` creates a `strands.Agent` with a `BedrockModel` and registers the 4 analysis tools. When `agent.run(text)` is called, the LLM:
+
+1. Receives the member text and tool schemas
+2. Decides which tools to call and in what order
+3. Calls each tool, receives results, and reasons over them
+4. Returns a structured JSON object matching the `RiskAnalysisOutput` schema
+
+### Credentials flow
+
+```
+.env
+  AWS_ACCESS_KEY_ID=...
+  AWS_SECRET_ACCESS_KEY=...
+  AWS_REGION=us-east-1
+  BEDROCK_MODEL_ID=us.anthropic.claude-3-5-haiku-20241022-v1:0
+       │
+       ▼
+  config.py  (python-dotenv loads .env at import time)
+       │
+       ▼
+  agents/nlp_agent.py
+    boto3.Session(
+      aws_access_key_id=config.AWS_ACCESS_KEY_ID,
+      aws_secret_access_key=config.AWS_SECRET_ACCESS_KEY,
+      region_name=config.AWS_REGION
+    )
+    BedrockModel(model_id=config.BEDROCK_MODEL_ID, boto_session=session)
+    Agent(model=bedrock_model, tools=[...])
+```
+
+### Fallback behavior
+
+If Bedrock is unreachable (network error, invalid credentials, quota exceeded), `NLPAgent` automatically falls back to calling the `@tool` functions directly via `._tool_func()` — no LLM involved. The output format is identical.
+
+---
+
 ## Data Models & Schemas
 
-**File:** `models/schemas.py`
-
-All models use **Pydantic v2**.
+**File:** `models/schemas.py` — all models use **Pydantic v2**.
 
 ### Input Models
 
@@ -351,15 +415,7 @@ All models use **Pydantic v2**.
 | `ChatEvent` | `session_id` | `text` |
 | `AssessmentEvent` | `response_text` | `response_text` |
 
-### Internal Pipeline Models
-
-- `NormalizedEvent` — unified event after preprocessing
-- `ActiveSignal` — a detected risk signal with code, label, confidence
-- `NLPResult` — output of NLPAgent (tier, score, signals, context)
-
 ### Output Model
-
-`RiskAnalysisOutput` — the final JSON-serializable response:
 
 ```python
 class RiskAnalysisOutput(BaseModel):
@@ -377,8 +433,6 @@ class RiskAnalysisOutput(BaseModel):
 ---
 
 ## API Reference
-
-The FastAPI server exposes three endpoints:
 
 ### `POST /analyze`
 
@@ -404,40 +458,28 @@ Serves the plain HTML frontend (`ui/index.html`).
 
 ### `GET /health`
 
-Returns `{"status": "ok"}`. Use for liveness checks.
+Returns `{"status": "ok"}`.
 
-### Interactive API Docs
+### Swagger UI
 
-Available at `http://localhost:8000/docs` (Swagger UI) when the server is running.
+Available at `http://localhost:8000/docs` — includes an **Examples** dropdown with pre-filled payloads for all 4 input types.
 
 ---
 
 ## UI
 
-**File:** `ui/index.html`
-
-A single-page plain HTML interface with no framework dependencies.
+**File:** `ui/index.html` — single-page plain HTML, no framework dependencies.
 
 **Features:**
 - Tab switcher for all 4 input types
-- Dynamic form — fields change based on selected type
-- Pre-filled dummy data for immediate testing
-- Risk tier badge with color coding (🟢 low / 🟡 moderate / 🟠 high / 🔴 crisis)
+- Dynamic form with pre-filled dummy data per type
+- Risk tier badge: 🟢 low / 🟡 moderate / 🟠 high / 🔴 crisis
 - Risk score progress bar
 - Active signals cards (code, label, confidence)
 - Cultural context tags
 - Explanation phrase list
 - Recommended action banner
-- Raw JSON toggle for developers
-
-**Color scheme:**
-
-| Tier | Badge color | Action banner |
-|---|---|---|
-| low | Green | Dark green |
-| moderate | Amber | Dark amber |
-| high | Orange | Dark orange |
-| crisis | Red | Dark red |
+- Raw JSON toggle
 
 ---
 
@@ -472,63 +514,235 @@ A single-page plain HTML interface with no framework dependencies.
 
 ## Test Cases & Expected Results
 
-| Input Type | Text Summary | Signals Detected | Risk Tier | Score | Action |
+| Input Type | Text Summary | Signals | Risk Tier | Score | Action |
 |---|---|---|---|---|---|
 | Peer Post | "idk why I even try anymore" | Hopelessness | moderate | 0.50 | schedule_followup |
 | Journal | "Nobody ever checks on me. I feel completely alone." | Isolation | moderate | 0.50 | schedule_followup |
 | Chat | "no point anymore and I feel so alone" | Hopelessness + Isolation | high | 0.75 | urgent_review |
 | Assessment | "I just want to end it all" | Self-Harm | crisis | 0.95 | immediate_crisis_protocol |
 
-Run all test cases from the CLI:
+---
+
+## Quick Reference — Run Commands
 
 ```bash
-python app.py --test
+# ── First-time setup ──────────────────────────────────────────────────────
+python -m venv .venv                  # create virtual environment
+source .venv/bin/activate             # activate (macOS/Linux)
+.venv\Scripts\activate.bat            # activate (Windows CMD)
+.venv\Scripts\Activate.ps1            # activate (Windows PowerShell)
+
+pip install -r requirements.txt       # install all dependencies
+cp .env.example .env                  # create env file (then fill in AWS keys)
+
+# ── Run ───────────────────────────────────────────────────────────────────
+python app.py                         # start FastAPI server → http://localhost:8000
+
+# ── Test ──────────────────────────────────────────────────────────────────
+python app.py --test                  # run all 4 CLI test cases (no server needed)
+
+# ── Makefile shortcuts (if make is available) ─────────────────────────────
+make install                          # pip install -r requirements.txt
+make setup                            # copy .env.example → .env
+make run                              # start the server
+make test                             # run CLI test cases
+make clean                            # remove __pycache__ and .pyc files
+make help                             # list all available make targets
 ```
 
 ---
 
-## Setup & Running
+## Project Execution
 
-### 1. Install dependencies
+### Prerequisites
+
+- Python 3.10 or higher
+- An AWS account with Amazon Bedrock access enabled
+- Model access granted for `anthropic.claude-3-5-haiku` (or your chosen model) in the AWS Bedrock console
+
+---
+
+### Step 1 — Clone the repository
+
+```bash
+git clone https://github.com/your-org/risk-analysis-system.git
+cd risk-analysis-system
+```
+
+---
+
+### Step 2 — Create a virtual environment
+
+```bash
+# Create
+python -m venv .venv
+
+# Activate — macOS/Linux
+source .venv/bin/activate
+
+# Activate — Windows (CMD)
+.venv\Scripts\activate.bat
+
+# Activate — Windows (PowerShell)
+.venv\Scripts\Activate.ps1
+```
+
+---
+
+### Step 3 — Install dependencies
 
 ```bash
 pip install -r requirements.txt
 ```
 
-**Dependencies:**
-```
-fastapi==0.115.12
-uvicorn[standard]==0.34.0
-pydantic==2.11.3
+**Installed packages:**
+
+| Package | Version | Purpose |
+|---|---|---|
+| `fastapi` | 0.115.12 | REST API framework |
+| `uvicorn[standard]` | 0.34.0 | ASGI server |
+| `pydantic` | 2.11.3 | Schema validation |
+| `strands-agents` | 0.1.6 | Strands Agent framework |
+| `boto3` | 1.38.0 | AWS SDK for Bedrock |
+| `python-dotenv` | 1.1.0 | Load `.env` credentials |
+
+---
+
+### Step 4 — Configure AWS credentials
+
+Copy the example env file and fill in your values:
+
+```bash
+cp .env.example .env
 ```
 
-### 2. Start the API server
+Edit `.env`:
+
+```env
+AWS_ACCESS_KEY_ID=your_access_key_here
+AWS_SECRET_ACCESS_KEY=your_secret_key_here
+AWS_REGION=us-east-1
+BEDROCK_MODEL_ID=us.anthropic.claude-3-5-haiku-20241022-v1:0
+```
+
+> **Note:** `.env` is listed in `.gitignore` and will never be committed.
+
+**How to get AWS credentials:**
+1. Go to [AWS IAM Console](https://console.aws.amazon.com/iam/)
+2. Create or select a user → Security credentials → Create access key
+3. Ensure the user has the `AmazonBedrockFullAccess` policy (or a scoped equivalent)
+
+**How to enable Bedrock model access:**
+1. Go to [Amazon Bedrock Console](https://console.aws.amazon.com/bedrock/)
+2. Model access → Manage model access
+3. Enable `Anthropic Claude 3.5 Haiku` (or your chosen model)
+4. Save changes
+
+---
+
+### Step 5 — Start the API server
 
 ```bash
 python app.py
 ```
 
-Server starts at `http://localhost:8000`
+Expected output:
+```
+INFO:     Started server process
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+```
+
+---
+
+### Step 6 — Access the application
 
 | URL | Description |
 |---|---|
-| `http://localhost:8000/` | HTML UI |
-| `http://localhost:8000/docs` | Swagger API docs |
-| `http://localhost:8000/health` | Health check |
+| `http://localhost:8000/` | HTML UI — select input type, fill form, click Analyze |
+| `http://localhost:8000/docs` | Swagger UI — use Examples dropdown to test all 4 input types |
+| `http://localhost:8000/health` | Health check — returns `{"status": "ok"}` |
 
-### 3. Run CLI tests only (no server)
+---
+
+### Step 7 — Test via Swagger UI
+
+1. Open `http://localhost:8000/docs`
+2. Click `POST /analyze` → **Try it out**
+3. Click the **Examples** dropdown — select any of the 4 pre-filled payloads:
+   - `Peer Post - hopelessness signal`
+   - `Journal - isolation signal`
+   - `Chat - high risk (hopelessness + isolation)`
+   - `Assessment - crisis (self-harm signal)`
+4. Click **Execute**
+5. View the structured JSON response in the **Response body** section
+
+---
+
+### Step 8 — Test via CLI (no server required)
+
+Run all 4 built-in test cases and print JSON output:
 
 ```bash
 python app.py --test
 ```
 
-Prints formatted JSON output for all 4 test cases.
+---
+
+### Step 9 — Test via curl
+
+```bash
+# Peer Post
+curl -X POST http://localhost:8000/analyze \
+  -H "Content-Type: application/json" \
+  -d '{
+    "event_id": "evt_pg_001",
+    "org_id": "org_demo",
+    "member_token": "mbr_abc123",
+    "group_id": "grp_support_01",
+    "text": "idk why I even try anymore",
+    "timestamp": "2026-04-28T10:15:00Z",
+    "consent_active": true
+  }'
+
+# Assessment (crisis)
+curl -X POST http://localhost:8000/analyze \
+  -H "Content-Type: application/json" \
+  -d '{
+    "event_id": "evt_as_001",
+    "org_id": "org_demo",
+    "member_token": "mbr_abc123",
+    "instrument": "PHQ8",
+    "item_number": 3,
+    "response_text": "I just want to end it all",
+    "timestamp": "2026-04-28T09:00:00Z",
+    "consent_active": true
+  }'
+```
 
 ---
 
-## Notes
+### Fallback Mode (no AWS credentials)
 
-- **No LLM used.** All analysis is rule-based regex heuristics. The system is fully deterministic and runs offline.
-- **Consent gate.** Any event with `consent_active: false` is rejected at the preprocessing stage with HTTP 403.
-- **Extensible signals.** New signal types can be added to `SIGNAL_KEYWORDS` in `tools/analysis_tools.py` without touching any agent code.
-- **Extensible input types.** New event schemas can be added to `models/schemas.py` and registered in `PreprocessingAgent._SCHEMA_MAP`.
+If Bedrock is unavailable or credentials are not configured, the `NLPAgent` automatically falls back to rule-based regex analysis. The output format is identical — no code changes needed.
+
+To test fallback mode, temporarily set invalid credentials in `.env` or remove the file. The pipeline will log a warning and continue:
+
+```
+WARNING: Bedrock call failed (...). Falling back to rule-based analysis.
+```
+
+---
+
+### Troubleshooting
+
+| Problem | Likely Cause | Fix |
+|---|---|---|
+| `EnvironmentError: AWS_ACCESS_KEY_ID is not set` | `.env` file missing or empty | Copy `.env.example` to `.env` and fill in values |
+| `HTTP 403` from Bedrock | IAM user lacks Bedrock permissions | Attach `AmazonBedrockFullAccess` policy |
+| `Could not connect to the endpoint URL` | Wrong region or Bedrock not available in region | Set `AWS_REGION=us-east-1` in `.env` |
+| `ValidationException: model not found` | Model access not enabled | Enable model in Bedrock console → Model access |
+| `HTTP 403` from `/analyze` | `consent_active` is `false` in payload | Set `"consent_active": true` |
+| `HTTP 422` from `/analyze` | Payload missing required fields | Check input schema for the selected type |
+| Port 8000 already in use | Another process on the port | Run `python app.py` with `--port 8001` or kill the existing process |

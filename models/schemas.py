@@ -4,7 +4,7 @@ schemas.py - Pydantic models for input validation and output structure.
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -80,6 +80,22 @@ class NLPResult(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Pipeline log models
+# ---------------------------------------------------------------------------
+
+class PipelineStep(BaseModel):
+    step: str
+    status: Literal["completed", "warning", "error", "skipped"]
+    detail: str
+    timestamp: str
+
+
+class PipelineLog(BaseModel):
+    steps: List[PipelineStep]
+    metadata: Dict[str, Any]
+
+
+# ---------------------------------------------------------------------------
 # Output schema
 # ---------------------------------------------------------------------------
 
@@ -93,3 +109,4 @@ class RiskAnalysisOutput(BaseModel):
     explanation: List[str]
     recommended_action: str
     metadata: dict
+    pipeline_log: PipelineLog

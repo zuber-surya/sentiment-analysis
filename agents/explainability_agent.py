@@ -4,58 +4,62 @@ explainability_agent.py - Extracts key phrases that triggered each signal.
 
 from __future__ import annotations
 
-from typing import List
+import logging
+from typing import List, Optional
 
 from models.schemas import ActiveSignal, NormalizedEvent
 from tools.analysis_tools import extract_key_phrases
 
+logger = logging.getLogger(__name__)
+
 
 class ExplainabilityAgent:
     """
-    Responsible for:
-    - Extracting the exact phrases from the source text that triggered signals
-    - Providing human-readable explanation strings for the output
+    Responsible for producing human-readable explanation strings.
+
+    Primary path:  uses key_phrases already extracted by the Strands Agent.
+    Fallback path: calls extract_key_phrases directly via regex.
     """
 
     def run(
         self,
         event: NormalizedEvent,
         signals: List[ActiveSignal],
+        llm_phrases: Optional[List[str]] = None,
     ) -> List[str]:
-        """
-        Returns a list of key phrases extracted from the event text
-        that correspond to the detected signals.
-        """
+        logger.info("ExplainabilityAgent.run | event_id=%s | signals=%s | llm_phrases=%s",
+                    event.event_id, [s.code for s in signals], llm_phrases)
+
         if not signals:
+            logger.info("No signals detected — returning default message | event_id=%s",
+                        event.event_id)
             return ["No risk indicators detected in the provided text."]
 
-        phrases = extract_key_phrases(event.text, signals)
+        if llm_phrases:
+            logger.debug("Using LLM-extracted phrases | event_id=%s | phrases=%s",
+                         event.event_id, llm_phrases)
+            phrases = llm_phrases
+        else:
+            logger.debug("LLM phrases unavailable — falling back to regex extraction | "
+                         "event_id=%s", event.event_id)
+            raw_signals = [
+                {"code": s.code, "label": s.label, "confidence": s.confidence}
+                for s in signals
+            ]
+            phrases = extract_key_phrases(event.text, raw_signals)
+            logger.debug("Regex-extracted phrases | event_id=%s | phrases=%s",
+                         event.event_id, phrases)
 
-        # Prefix each phrase with its signal label for clarity
         signal_labels = {s.code: s.label for s in signals}
-        explanations: List[str] = []
+        first_label = next(iter(signal_labels.values()), "Unknown")
 
-        for phrase in phrases:
-            # Find which signal this phrase belongs to
-            label = self._match_label(phrase, event.text, signal_labels)
-            explanations.append(f'[{label}] "{phrase}"')
+        explanations = [f'[{first_label}] "{phrase}"' for phrase in phrases]
 
-        return explanations if explanations else [f'Matched text: "{event.text[:80]}"']
+        if not explanations:
+            explanations = [f'Matched text: "{event.text[:80]}"']
+            logger.warning("No phrases extracted — using raw text fallback | event_id=%s",
+                           event.event_id)
 
-    # ------------------------------------------------------------------
-    # Private helpers
-    # ------------------------------------------------------------------
-
-    def _match_label(
-        self,
-        phrase: str,
-        original_text: str,
-        signal_labels: dict,
-    ) -> str:
-        """
-        Best-effort: return the first signal label. In a production system
-        this would do per-phrase attribution.
-        """
-        if signal_labels:
-            return next(iter(signal_labels.values()))
-        return "Unknown"
+        logger.info("Explanations built | event_id=%s | count=%d | explanations=%s",
+                    event.event_id, len(explanations), explanations)
+        return explanations
