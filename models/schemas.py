@@ -1,5 +1,7 @@
 """
 schemas.py - Pydantic models for input validation and output structure.
+Full VASL ALAP V1 schema including SHAP attribution, language detection,
+demographic context, and pipeline log.
 """
 
 from __future__ import annotations
@@ -20,6 +22,8 @@ class PeerPostEvent(BaseModel):
     text: str
     timestamp: str
     consent_active: bool
+    # Optional demographic context for bias monitoring (never required)
+    demographic_context: Optional[Dict[str, str]] = None
 
 
 class JournalEvent(BaseModel):
@@ -30,6 +34,7 @@ class JournalEvent(BaseModel):
     mood_score: Optional[int] = None
     timestamp: str
     consent_active: bool
+    demographic_context: Optional[Dict[str, str]] = None
 
 
 class ChatEvent(BaseModel):
@@ -41,6 +46,7 @@ class ChatEvent(BaseModel):
     text: str
     timestamp: str
     consent_active: bool
+    demographic_context: Optional[Dict[str, str]] = None
 
 
 class AssessmentEvent(BaseModel):
@@ -52,6 +58,7 @@ class AssessmentEvent(BaseModel):
     response_text: str
     timestamp: str
     consent_active: bool
+    demographic_context: Optional[Dict[str, str]] = None
 
 
 # ---------------------------------------------------------------------------
@@ -64,12 +71,26 @@ class NormalizedEvent(BaseModel):
     source_type: Literal["peer-post", "journal", "chat", "assessment"]
     text: str
     timestamp: str
+    org_id: str = "unknown"
+    lang_code: str = "en"
+    lang_confidence: float = 1.0
+    lang_uncertain: bool = False
+    demographic_context: Optional[Dict[str, str]] = None
 
 
 class ActiveSignal(BaseModel):
     code: str
     label: str
     confidence: float = Field(..., ge=0.0, le=1.0)
+    dimension: Optional[str] = None
+
+
+class ShapAttribution(BaseModel):
+    """SHAP-style token attribution — which span triggered which signal."""
+    span: str
+    weight: float = Field(..., ge=0.0, le=1.0)
+    signal: str
+    label: str
 
 
 class NLPResult(BaseModel):
@@ -77,6 +98,7 @@ class NLPResult(BaseModel):
     risk_score: float = Field(..., ge=0.0, le=1.0)
     signals: List[ActiveSignal]
     cultural_context: List[str]
+    shap_attributions: List[ShapAttribution] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -106,7 +128,29 @@ class RiskAnalysisOutput(BaseModel):
     risk_score: float = Field(..., ge=0.0, le=1.0)
     active_signals: List[ActiveSignal]
     cultural_context: List[str]
+    shap_attributions: List[ShapAttribution] = Field(default_factory=list)
     explanation: List[str]
     recommended_action: str
     metadata: dict
     pipeline_log: PipelineLog
+    lang_uncertain: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Dashboard / review schemas
+# ---------------------------------------------------------------------------
+
+class ReviewAction(BaseModel):
+    event_id: str
+    member_token: str
+    action: Literal[
+        "contacted_member",
+        "scheduled_session",
+        "escalated_to_crisis",
+        "no_action_required",
+        "flagged_false_positive",
+    ]
+    clinician_notes: Optional[str] = None
+    reviewed_at: str
+    reviewer_id: Optional[str] = None
+    demographic_subgroup: Optional[str] = None  # for bias tracking

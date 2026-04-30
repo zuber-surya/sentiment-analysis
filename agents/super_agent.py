@@ -1,6 +1,9 @@
 """
 super_agent.py - Orchestrates the full multi-agent risk analysis pipeline.
 Supports both batch (run) and streaming (run_streaming) modes.
+
+Phase 3: Routes lang_uncertain events to human review (skips LLM inference).
+Phase 6: Emits audit trail entries after inference.
 """
 
 from __future__ import annotations
@@ -14,7 +17,10 @@ from agents.action_agent import ActionAgent
 from agents.explainability_agent import ExplainabilityAgent
 from agents.nlp_agent import NLPAgent
 from agents.preprocessing_agent import PreprocessingAgent
+from audit import trail as audit_trail
 from models.schemas import PipelineLog, PipelineStep, RiskAnalysisOutput
+from monitoring import bias_tracker
+from store import result_store
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +117,58 @@ class SuperAgent:
         for s in pre_steps:
             yield emit_step(s)
 
-        logger.info("[Step 1] Preprocessing complete | event_id=%s", normalized.event_id)
+        logger.info("[Step 1] Preprocessing complete | event_id=%s | lang_uncertain=%s",
+                    normalized.event_id, normalized.lang_uncertain)
+
+        # ── Phase 3: Language uncertainty routing ──────────────────────
+        if normalized.lang_uncertain:
+            yield emit_step(PipelineStep(
+                step="Language Routing",
+                status="warning",
+                detail=(
+                    "Event flagged as lang_uncertain — skipping LLM inference. "
+                    "Routed to human review with low risk defaults."
+                ),
+                timestamp=_now(),
+            ))
+            logger.warning(
+                "lang_uncertain=True — skipping NLP inference | event_id=%s", normalized.event_id
+            )
+            pipeline_log = PipelineLog(
+                steps=all_steps,
+                metadata={
+                    "source_type":  normalized.source_type,
+                    "org_id":       org_id,
+                    "event_id":     normalized.event_id,
+                    "member_token": normalized.member_token,
+                    "timestamp":    normalized.timestamp,
+                    "total_steps":  len(all_steps),
+                    "text_length":  len(normalized.text),
+                    "word_count":   len(normalized.text.split()),
+                    "lang_uncertain": True,
+                },
+            )
+            output = RiskAnalysisOutput(
+                event_id=normalized.event_id,
+                member_token=normalized.member_token,
+                risk_tier="low",
+                risk_score=0.0,
+                active_signals=[],
+                cultural_context=[],
+                explanation=["Event routed to human review due to language uncertainty."],
+                recommended_action="human_review_required",
+                metadata={
+                    "source_type": normalized.source_type,
+                    "timestamp":   normalized.timestamp,
+                },
+                pipeline_log=pipeline_log,
+                shap_attributions=[],
+                lang_uncertain=True,
+            )
+            result = json.loads(output.model_dump_json())
+            _emit_audit(result, org_id, normalized)
+            yield {"type": "result", "data": result}
+            return
 
         # ── Step 2: NLP ────────────────────────────────────────────────
         nlp_result, nlp_steps = self._nlp.run(normalized, on_step=lambda s: None)
@@ -155,6 +212,9 @@ class SuperAgent:
             },
         )
 
+        # Retrieve SHAP attributions from NLP result (set by nlp_agent)
+        shap_attributions = getattr(nlp_result, "_shap_attributions", [])
+
         output = RiskAnalysisOutput(
             event_id=normalized.event_id,
             member_token=normalized.member_token,
@@ -169,13 +229,58 @@ class SuperAgent:
                 "timestamp":   normalized.timestamp,
             },
             pipeline_log=pipeline_log,
+            shap_attributions=shap_attributions,
+            lang_uncertain=normalized.lang_uncertain,
         )
 
         result = json.loads(output.model_dump_json())
         logger.info("Pipeline complete | event_id=%s | risk_tier=%s | steps=%d",
                     normalized.event_id, result["risk_tier"], len(all_steps))
 
+        # ── Phase 6: Audit trail ───────────────────────────────────────
+        _emit_audit(result, org_id, normalized)
+
+        # ── Phase 7: Bias tracking ─────────────────────────────────────
+        _record_bias(result, raw)
+
         yield {"type": "result", "data": result}
+
+
+def _emit_audit(result: dict, org_id: str, normalized) -> None:
+    """Write audit trail entries. Gracefully skips if AUDIT_S3_BUCKET is not set."""
+    try:
+        from audit.trail import AuditTrail
+        AuditTrail.log(
+            "inference_completed",
+            event_id=normalized.event_id,
+            member_token=normalized.member_token,
+            org_id=org_id,
+            risk_tier=result["risk_tier"],
+        )
+        if result["risk_tier"] in ("high", "crisis"):
+            AuditTrail.log(
+                "flag_raised",
+                event_id=normalized.event_id,
+                member_token=normalized.member_token,
+                org_id=org_id,
+                risk_tier=result["risk_tier"],
+            )
+    except Exception as exc:
+        logger.warning("Audit trail error (non-fatal) | error=%s", exc)
+
+
+def _record_bias(result: dict, raw: dict) -> None:
+    """Record inference in bias tracker if demographic_context is present."""
+    try:
+        demographic = raw.get("demographic_context")
+        if demographic:
+            from monitoring.bias_tracker import get_tracker
+            get_tracker().record_inference(
+                risk_tier=result["risk_tier"],
+                demographic=demographic,
+            )
+    except Exception as exc:
+        logger.warning("Bias tracker error (non-fatal) | error=%s", exc)
 
 
 def _now() -> str:

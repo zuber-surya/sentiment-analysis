@@ -374,14 +374,29 @@
 
     /* Current step indicator */
     .current-step-bar {
-      display: flex; align-items: center; gap: 10px;
-      padding: 10px 14px; border-radius: 8px;
+      display: flex; align-items: center; gap: 12px;
+      padding: 12px 16px; border-radius: 8px;
       background: rgba(124,58,237,0.1); border: 1px solid rgba(124,58,237,0.25);
       margin-bottom: 14px; font-size: 0.82rem; color: var(--purple-light);
     }
     .current-step-bar .pulse-dot {
       width: 8px; height: 8px; border-radius: 50%; background: var(--purple);
       animation: pulse-dot 1.2s ease-in-out infinite; flex-shrink: 0;
+    }
+    /* Ring spinner for the current step bar */
+    .step-spinner {
+      width: 18px; height: 18px; flex-shrink: 0;
+      border-radius: 50%;
+      border: 2px solid rgba(124,58,237,0.25);
+      border-top-color: var(--purple-light);
+      animation: spin 0.7s linear infinite;
+    }
+    .current-step-label {
+      flex: 1; min-width: 0;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .current-step-label strong {
+      color: var(--text-primary);
     }
 
     /* Section fade-in */
@@ -540,8 +555,9 @@
             </div>
             <!-- Current step indicator (shown while streaming) -->
             <div id="currentStepBar" class="current-step-bar" style="display:none">
+              <div class="step-spinner"></div>
               <div class="pulse-dot"></div>
-              <span>Currently running: <strong id="currentStepName">—</strong></span>
+              <span class="current-step-label">Currently running: <strong id="currentStepName">—</strong></span>
             </div>
             <div class="log-block visible" id="logBlock">
               <div class="log-meta" id="logMeta"></div>
@@ -610,29 +626,83 @@
 
 <script>
 // ── Dummy data per type ──────────────────────────────────────────────────────
+// Each sample covers:
+//   - Clinical risk signals (HOP / ISO / SHA / CRS dimensions)
+//   - Cultural Context Modifiers from the full CCM-01 to CCM-12 taxonomy
+//   - PII: name, phone, and/or credit card — redacted by Bedrock Guardrail + regex
 const DUMMY = {
 
+  // Peer Post
+  // Signals : HOP-03 (indirect AAVE hopelessness), ISO-04 (unseen/unchecked),
+  //           ISO-09 (digital isolation — left on read)
+  // CCM     : CCM-01 (ngl, fr), CCM-02 (bruh, gonna), CCM-03 (ngl lowkey),
+  //           CCM-04 (it's not that deep), CCM-06 (not gonna lie)
+  // PII     : name "Jordan Lee" + phone 555-867-5309
   'peer-post': {
-    event_id: 'evt_pg_001', org_id: 'org_demo', member_token: 'mbr_abc123',
-    group_id: 'grp_support_01', timestamp: '2026-04-28T10:15:00Z', consent_active: true,
-    text: "idk why I even try anymore... feels like there's no point and nobody would even notice if I was gone."
+    event_id: 'evt_pg_001',
+    org_id: 'org_demo',
+    member_token: 'mbr_abc123',
+    group_id: 'grp_support_01',
+    timestamp: '2026-04-30T10:15:00Z',
+    consent_active: true,
+    text: "my name is Jordan Lee and ngl lowkey idk why i even bother anymore, bruh. it's not that deep i guess but fr nobody ever checks on me, left everyone on read for like 2 weeks and not one person hit me back. not gonna lie i'm gonna just stop trying. call me at 555-867-5309 if u care i guess."
   },
+
+  // Journal
+  // Signals : ISO-08 (family/community rejection — LGBTQ+), HOP-05 (trapped),
+  //           HOP-06 (burden to others)
+  // CCM     : CCM-07 (god doesn't accept — spiritual distress),
+  //           CCM-09 (came out — LGBTQ+ identity stressor),
+  //           CCM-10 (state passed a bill banning — anti-LGBTQ+ environmental),
+  //           CCM-11 (first gen — first-gen/immigrant stressor),
+  //           CCM-12 (failing school, disappointing — academic/achievement pressure)
+  // PII     : credit card 4111111111111111 (Visa)
   journal: {
-    event_id: 'evt_jr_001', org_id: 'org_demo', member_token: 'mbr_def456',
-    mood_score: 2, timestamp: '2026-04-28T08:30:00Z', consent_active: true,
-    text: "I felt tired all day and couldn't get out of bed. Nobody ever checks on me. I feel completely alone and like I'm invisible to everyone around me."
+    event_id: 'evt_jr_001',
+    org_id: 'org_demo',
+    member_token: 'mbr_def456',
+    mood_score: 1,
+    timestamp: '2026-04-30T08:30:00Z',
+    consent_active: true,
+    text: "I came out to my parents last week and they completely shut me down. They keep saying god doesn't accept who I am and that I'm bringing shame on the family. Being first gen is already so much pressure — I'm failing school and disappointing everyone. The state just passed a bill banning gender-affirming care and I feel completely trapped, like there's no way out. I feel like everyone would be better off without me. I even tried to buy something online to feel better — card 4111111111111111 got declined anyway."
   },
+
+  // Chat
+  // Signals : CRS-01 (at my breaking point), CRS-02 (just gotta make it through tonight),
+  //           SHA-07 (cutting is the only way to cope), HOP-07 (I'm fine / I'm over it — mask)
+  // CCM     : CCM-04 (just tired — minimization), CCM-05 (deadass, on god — informal register),
+  //           CCM-06 (if I'm being honest, real talk — indirect disclosure),
+  //           CCM-08 (racism, discrimination — racial/identity stressor)
+  // PII     : name "Marcus Webb" + phone 212-555-0198
   chat: {
-    event_id: 'evt_ch_001', session_id: 'sess_789', org_id: 'org_demo',
-    member_token: 'mbr_ghi789', role: 'member', timestamp: '2026-04-28T11:45:00Z',
+    event_id: 'evt_ch_001',
+    session_id: 'sess_789',
+    org_id: 'org_demo',
+    member_token: 'mbr_ghi789',
+    role: 'member',
+    timestamp: '2026-04-30T11:45:00Z',
     consent_active: true,
-    text: "I've been feeling really low lately. There's no point anymore and I feel so alone. I don't think things will ever get better."
+    text: "call me Marcus Webb. I'm fine, just tired — deadass. if I'm being honest real talk I'm at my breaking point. the racism and discrimination at school is on god unbearable. I just gotta make it through tonight. cutting is the only way to cope right now, on god. I'm over it. everything is fine now. reach me at 212-555-0198."
   },
+
+  // Assessment
+  // Signals : SHA-02 (want to end my life — suicidal ideation direct),
+  //           CRS-05 (tell everyone I love them, sorry for everything — farewell, HIGHEST RISK),
+  //           CRS-06 (I have a plan, know how I'll do it — plan/method mention),
+  //           ISO-05 (no one to talk to — emotional isolation)
+  // CCM     : CCM-06 (not gonna lie, if I'm being honest — indirect disclosure),
+  //           CCM-11 (first gen — first-gen stressor),
+  //           CCM-12 (failing every class — academic pressure)
+  // PII     : name "Priya Sharma" + credit card 5500005555555559 (Mastercard)
   assessment: {
-    event_id: 'evt_as_001', org_id: 'org_demo', member_token: 'mbr_jkl012',
-    instrument: 'PHQ8', item_number: 3, timestamp: '2026-04-28T09:00:00Z',
+    event_id: 'evt_as_001',
+    org_id: 'org_demo',
+    member_token: 'mbr_jkl012',
+    instrument: 'PHQ8',
+    item_number: 9,
+    timestamp: '2026-04-30T09:00:00Z',
     consent_active: true,
-    response_text: "Nearly every day I feel no energy and I just want to end it all. I can't see a reason to keep going."
+    response_text: "my name is Priya Sharma. Not gonna lie, if I'm being honest, I want to end my life. I have a plan and I know how I'll do it. There's no one to talk to — first gen pressure and failing every class. I want to tell everyone I love them and I'm sorry for everything. I tried to pay for a session with card 5500005555555559 but couldn't go through with it."
   }
 };
 
@@ -938,10 +1008,35 @@ function resetAll() {
   hideResults();
   hideError();
   hideCurrentStepBar();
+
+  // Clear pipeline log
   document.getElementById('logSteps').innerHTML = '';
   document.getElementById('logMeta').innerHTML = '';
+
+  // Reset risk badge
+  const badge = document.getElementById('riskBadge');
+  badge.textContent = '—';
+  badge.className = 'risk-badge';
+
+  // Reset score
+  document.getElementById('scoreValue').textContent = '0.00';
   document.getElementById('progressFill').style.width = '0%';
-  // Reset all result sections to hidden state
+
+  // Reset action banner
+  document.getElementById('actionIcon').textContent = 'ℹ️';
+  document.getElementById('actionTitle').textContent = '—';
+  document.getElementById('actionDesc').textContent = '—';
+  document.getElementById('actionBanner').className = 'action-banner';
+
+  // Clear dynamic content
+  document.getElementById('signalsGrid').innerHTML = '';
+  document.getElementById('culturalTags').innerHTML = '';
+  document.getElementById('phraseList').innerHTML = '';
+  document.getElementById('jsonBlock').textContent = '';
+  document.getElementById('jsonBlock').classList.remove('visible');
+  document.getElementById('jsonToggleIcon').textContent = '▶';
+
+  // Hide all result sections and remove visible animation class
   ['actionSection','scoreSection','signalsSection','culturalSection','explanationSection','rawJsonSection'].forEach(id => {
     const el = document.getElementById(id);
     if (el) {
